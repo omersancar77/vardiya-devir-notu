@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Vardiya Devir Notu</title>
+<style>
+:root{color-scheme:light;--ink:#122524;--muted:#456064;--line:#c4d5d1;--paper:#fff;--bg:#edf5f2;--green:#125b49;--soft:#e2f1e9}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:40px 24px}.eyebrow{font-size:.8em;letter-spacing:.12em;color:var(--green);font-weight:750;text-transform:uppercase}h1{margin:.25rem 0;font:750 clamp(2rem,5vw,3.5rem)/1.1 system-ui,sans-serif;letter-spacing:-.04em}header p{margin:.6rem 0 1.7rem;color:var(--muted)}.columns{display:grid;grid-template-columns:1.2fr 1fr;gap:20px;align-items:start}section{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:24px;min-width:0}h2{font-size:1.15em;margin:0 0 1rem}.meta{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{margin:0 0 15px}label{display:block;font-weight:650;margin-bottom:5px}input,select,textarea,button{font:inherit}input,select,textarea{padding:.55rem .7rem;border:1px solid #789490;border-radius:8px;background:#fff;width:100%;color:var(--ink)}textarea{resize:vertical;min-height:70px;display:block}.action{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}button{border:1px solid var(--green);border-radius:8px;padding:.55rem .85rem;cursor:pointer;color:var(--green);background:#fff;font-weight:650}button.primary{background:var(--green);color:white}button:hover{background:var(--soft)}button.primary:hover{background:#0e4c3c}:focus-visible{outline:3px solid #1862a5;outline-offset:3px}pre{min-height:210px;white-space:pre-wrap;overflow-wrap:anywhere;background:#f5faf7;padding:15px;border-radius:8px;border:1px solid var(--line);font:15px/1.55 system-ui,sans-serif;margin:0}small,footer{color:var(--muted)}footer{margin-top:1rem;font-size:.9em}#status{min-height:1.6em;margin:.5rem 0 0}#status.error{color:#941f18}@media(max-width:760px){.columns{grid-template-columns:1fr}main{padding:24px 14px}section{padding:17px}}@media(max-width:370px){.meta{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="eyebrow">Bakım ekibi · Çevrimdışı araç</div>
+<h1>Vardiya Devir Notu</h1>
+<p>Vardiyanı özetle, sıradaki ekibe aktarılacak notu hazırla.</p>
+</header>
+<div class="columns">
+<section aria-labelledby="entry">
+<h2 id="entry">Vardiya bilgileri</h2>
+<form id="entry-form">
+<div class="meta">
+<div class="field"><label for="date">Tarih</label><input id="date" name="date" type="date" required></div>
+<div class="field"><label for="shift">Vardiya</label><select id="shift" name="shift"><option>Gündüz</option><option>Akşam</option><option>Gece</option><option>Diğer</option></select></div>
+</div>
+<div class="field"><label for="done">Tamamlanan işler</label><textarea id="done" name="done" maxlength="4000" rows="2"></textarea></div>
+<div class="field"><label for="openWork">Açık işler</label><textarea id="openWork" name="openWork" maxlength="4000" rows="2"></textarea></div>
+<div class="field"><label for="equipment">Ekipman notları</label><textarea id="equipment" name="equipment" maxlength="4000" rows="2"></textarea></div>
+<div class="field"><label for="next">Sonraki vardiyaya notlar</label><textarea id="next" name="next" maxlength="4000" rows="2"></textarea></div>
+<small>Notlar sayfayı kapatınca kaybolur. Saklamak için JSON indir.</small>
+</form>
+</section>
+<section aria-labelledby="preview-title">
+<h2 id="preview-title">Devir notu önizlemesi</h2>
+<pre id="preview"></pre>
+<div class="action">
+<button type="button" class="primary" id="download-txt">TXT indir</button>
+<button type="button" id="download-json">JSON indir</button>
+<button type="button" id="import-json">JSON aç</button>
+<input type="file" id="choose-file" accept=".json,application/json" hidden>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+</section>
+</div>
+<footer>İnternet bağlantısı gerekmez. Notlar gönderilmez; dosyaları nasıl paylaşacağına sen karar verirsin.</footer>
+</main>
+<script>
+'use strict';
+const NOTE_FIELDS = ['done','openWork','equipment','next'];
+const SHIFT_NAMES = ['Gündüz','Akşam','Gece','Diğer'];
+const FILE_LIMIT = 128 * 1024;
+function validDate(date) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000')) return false;
+  const parsed = new Date(date + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+function validateNote(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.version !== 1) {
+    throw new Error('Bu dosya Vardiya Devir Notu’nun desteklediği JSON biçiminde değil.');
+  }
+  if (!validDate(obj.date) || !SHIFT_NAMES.includes(obj.shift)) {
+    throw new Error('Dosyadaki tarih veya vardiya geçerli değil.');
+  }
+  const note = {version:1, date:obj.date, shift:obj.shift};
+  for (const key of NOTE_FIELDS) {
+    if (typeof obj[key] !== 'string' || obj[key].length > 4000) {
+      throw new Error('Not alanı eksik veya 4.000 karakter sınırını aşıyor.');
+    }
+    note[key] = obj[key];
+  }
+  return note;
+}
+function formatNote(note) {
+  const labels = ['Tamamlanan işler','Açık işler','Ekipman notları','Sonraki vardiyaya notlar'];
+  return ['VARDİYA DEVİR NOTU', 'Tarih: ' + (note.date || '—'), 'Vardiya: ' + note.shift,
+    ...NOTE_FIELDS.map((key,i) => labels[i] + '\n' + (note[key].trim() || '—'))]
+    .join('\n\n') + '\n';
+}
+const form = document.getElementById('entry-form');
+const input = document.getElementById('choose-file');
+const preview = document.getElementById('preview');
+const status = document.getElementById('status');
+const fields = ['date','shift',...NOTE_FIELDS];
+function currentNote() {
+  return Object.fromEntries([['version', 1], ...fields.map(k => [k, form.elements[k].value])]);
+}
+function render() { preview.textContent = formatNote(currentNote()); }
+function report(message, error=false) {
+  status.textContent = message;
+  status.classList.toggle('error', error);
+}
+function downloadFile(name, body, type) {
+  const url = URL.createObjectURL(new Blob([body], {type}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function handleExport(json) {
+  if (!form.reportValidity()) return;
+  const note = validateNote(currentNote());
+  const name = 'vardiya-' + note.date + (json ? '.json' : '.txt');
+  downloadFile(name, json ? JSON.stringify(note, null, 2) + '\n' : formatNote(note),
+    json ? 'application/json;charset=utf-8' : 'text/plain;charset=utf-8');
+  report(json ? 'JSON indirmesi başlatıldı.' : 'TXT indirmesi başlatıldı.');
+}
+function localDate() {
+  const now = new Date();
+  return [now.getFullYear(), String(now.getMonth()+1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+}
+form.elements.date.value = localDate();
+render();
+form.addEventListener('submit', event => event.preventDefault());
+form.addEventListener('input', render);
+form.addEventListener('change', render);
+document.getElementById('download-txt').addEventListener('click', () => handleExport(false));
+document.getElementById('download-json').addEventListener('click', () => handleExport(true));
+document.getElementById('import-json').addEventListener('click', () => input.click());
+input.addEventListener('change', async () => {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    if (file.size > FILE_LIMIT) throw new Error('Dosya 128 KB sınırını aşıyor.');
+    let parsed;
+    try { parsed = JSON.parse(await file.text()); }
+    catch { throw new Error('Dosya okunamadı veya geçerli JSON değil.'); }
+    const note = validateNote(parsed);
+    if (NOTE_FIELDS.some(key => form.elements[key].value.trim()) &&
+        !window.confirm('Açtığın dosya ekrandaki notun yerini alacak. Devam edilsin mi?')) {
+      report('İçe aktarma iptal edildi. Not değiştirilmedi.');
+      return;
+    }
+    for (const key of fields) form.elements[key].value = note[key];
+    render();
+    report('Vardiya notu açıldı.');
+  } catch (error) {
+    report(error.message, true);
+  }
+});
+</script>
+</body>
+</html>
